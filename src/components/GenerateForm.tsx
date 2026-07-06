@@ -23,6 +23,7 @@ export default function GenerateForm({ isReady }: Props) {
   const [result, setResult] = useState<GenerateResponse | null>(null);
   const [showFeedback, setShowFeedback] = useState(false);
   const [feedback, setFeedback] = useState("");
+  const [downloading, setDownloading] = useState(false);
 
   const runGeneration = async (params: {
     feedback?: string;
@@ -70,6 +71,19 @@ export default function GenerateForm({ isReady }: Props) {
       feedback: feedback.trim(),
       previousGenerationId: result.id,
     });
+  };
+
+  const handleDownload = async () => {
+    if (!result) return;
+    setError(null);
+    setDownloading(true);
+    try {
+      await downloadPdf(result.id, result.pdf_filename);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo descargar el PDF");
+    } finally {
+      setDownloading(false);
+    }
   };
 
   return (
@@ -163,10 +177,10 @@ export default function GenerateForm({ isReady }: Props) {
           <div style={{ marginTop: 12, display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button
               className="secondary"
-              onClick={() => downloadPdf(result.id, result.pdf_filename)}
-              disabled={loading}
+              onClick={handleDownload}
+              disabled={loading || downloading}
             >
-              Descargar PDF
+              {downloading ? "Descargando..." : "Descargar PDF"}
             </button>
             {!showFeedback ? (
               <button

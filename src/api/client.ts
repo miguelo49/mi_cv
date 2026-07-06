@@ -1,4 +1,6 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { save } from "@tauri-apps/plugin-dialog";
+import { writeFile } from "@tauri-apps/plugin-fs";
 
 let cachedBaseUrl: string | null = null;
 
@@ -154,16 +156,37 @@ export async function getGeneratedDir(): Promise<string> {
   return data.path;
 }
 
-export async function downloadPdf(id: number, filename: string): Promise<void> {
-  const res = await apiFetch(`/api/history/${id}/pdf`);
-  if (!res.ok) throw new Error("No se pudo descargar el PDF");
-  const blob = await res.blob();
+async function downloadPdfWeb(blob: Blob, filename: string): Promise<void> {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
   a.download = filename;
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(url);
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function downloadPdf(id: number, filename: string): Promise<void> {
+  const res = await apiFetch(`/api/history/${id}/pdf`);
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    throw new Error(detail || "No se pudo descargar el PDF");
+  }
+
+  const bytes = new Uint8Array(await res.arrayBuffer());
+
+  if (isTauri()) {
+    const path = await save({
+      defaultPath: filename,
+      filters: [{ name: "PDF", extensions: ["pdf"] }],
+    });
+    if (!path) return;
+    await writeFile(path, bytes);
+    return;
+  }
+
+  await downloadPdfWeb(new Blob([bytes], { type: "application/pdf" }), filename);
 }
 
 export async function waitForBackend(timeoutMs = 30000): Promise<void> {
