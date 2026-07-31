@@ -75,6 +75,19 @@ REGLAS ESTRICTAS:
 - Si la oferta está en inglés, genera el CV en inglés; si está en español, en español.
 - Responde ÚNICAMENTE con JSON válido, sin markdown ni texto adicional.
 
+ESTILO REDACCIONAL (CV en español):
+- Ordena "experiencia" en orden cronológico inverso: del puesto más reciente al más antiguo, según el campo "periodo".
+- En "logros" de cada experiencia, redacta cada ítem con verbo en INFINITIVO al inicio (Desarrollar, Implementar, Liderar, Optimizar, Gestionar…).
+- NO uses pretérito indefinido ni pretérito perfecto en logros (evita "Desarrollé", "He implementado", "Gestionó").
+- En "resumen", "titulo_profesional" y "descripcion" de proyectos, NO uses tercera persona ni verbos como "posee", "cuenta con", "tiene", "es un profesional que".
+- Prefiere construcciones nominales con "con": "Desarrollador con experiencia en…", "Profesional con trayectoria en…", "Con sólidos conocimientos en…".
+- Ejemplo de resumen correcto: "Desarrollador backend con experiencia en Python y APIs REST. Perfil orientado al trabajo en equipo y a soluciones escalables."
+- Ejemplo de logro correcto: "Desarrollar APIs REST con FastAPI para integración de servicios internos."
+
+ESTILO REDACCIONAL (CV en inglés):
+- Ordena "experiencia" en reverse chronological order (most recent first).
+- Usa verbos de acción en pasado en logros (Developed, Led, Implemented…).
+
 LinkedIn (solo referencia, no scrapear): {linkedin_line}
 
 INFORMACIÓN PERSONAL DEL PERFIL:
@@ -114,6 +127,30 @@ def _extract_json(text: str) -> dict[str, Any]:
         cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
         cleaned = re.sub(r"\s*```$", "", cleaned)
     return json.loads(cleaned)
+
+
+def _experience_sort_key(periodo: str) -> tuple[int, int]:
+    """Most recent experience first (reverse chronological)."""
+    lowered = periodo.lower()
+    years = [int(match) for match in re.findall(r"\b(?:19|20)\d{2}\b", periodo)]
+    is_current = any(
+        word in lowered
+        for word in ("actualidad", "present", "actual", "hoy", "now", "current")
+    )
+    end_year = 9999 if is_current else (max(years) if years else 0)
+    start_year = min(years) if years else 0
+    return (end_year, start_year)
+
+
+def _sort_experience(content: AdaptedCVContent) -> AdaptedCVContent:
+    if len(content.experiencia) < 2:
+        return content
+    sorted_experience = sorted(
+        content.experiencia,
+        key=lambda item: _experience_sort_key(item.periodo),
+        reverse=True,
+    )
+    return content.model_copy(update={"experiencia": sorted_experience})
 
 
 def _is_quota_error(exc: Exception) -> bool:
@@ -183,7 +220,7 @@ def adapt_cv_with_gemini(
             try:
                 raw = _generate_with_model(api_key, model_name, prompt)
                 data = _extract_json(raw)
-                return AdaptedCVContent.model_validate(data)
+                return _sort_experience(AdaptedCVContent.model_validate(data))
             except ValueError:
                 raise
             except Exception as exc:
