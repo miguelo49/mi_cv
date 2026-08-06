@@ -1,11 +1,59 @@
-import { useRef, useState } from "react";
-import { downloadPdf, generateCV, type GenerateResponse } from "../api/client";
+import { useRef, useState, type CSSProperties } from "react";
+import {
+  generateCV,
+  savePdfAs,
+  viewPdf,
+  type GenerateResponse,
+  type PdfFormat,
+} from "../api/client";
 
 const STEPS = [
   "Extrayendo datos",
   "Preparando contexto",
   "Adaptando con IA",
   "Generando PDF",
+];
+
+const PDF_FORMATS: Array<{
+  id: PdfFormat;
+  label: string;
+  layout: "sidebar" | "header";
+  sidebar: string;
+  accent: string;
+  content: string;
+}> = [
+  {
+    id: "navy",
+    label: "Marino",
+    layout: "sidebar",
+    sidebar: "#1e3a5f",
+    accent: "#3b82f6",
+    content: "#ffffff",
+  },
+  {
+    id: "classic",
+    label: "Clásico",
+    layout: "header",
+    sidebar: "#0f172a",
+    accent: "#334155",
+    content: "#ffffff",
+  },
+  {
+    id: "minimal",
+    label: "Minimal",
+    layout: "header",
+    sidebar: "#111827",
+    accent: "#111827",
+    content: "#f9fafb",
+  },
+  {
+    id: "emerald",
+    label: "Esmeralda",
+    layout: "sidebar",
+    sidebar: "#064e3b",
+    accent: "#10b981",
+    content: "#ffffff",
+  },
 ];
 
 interface Props {
@@ -17,13 +65,15 @@ export default function GenerateForm({ isReady }: Props) {
   const [jobTitle, setJobTitle] = useState("");
   const [jobText, setJobText] = useState("");
   const [jobFile, setJobFile] = useState<File | null>(null);
+  const [pdfFormat, setPdfFormat] = useState<PdfFormat>("navy");
   const [loading, setLoading] = useState(false);
   const [step, setStep] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<GenerateResponse | null>(null);
+  const [savedPath, setSavedPath] = useState<string | null>(null);
   const [showFeedback, setShowFeedback] = useState(false);
   const [feedback, setFeedback] = useState("");
-  const [downloading, setDownloading] = useState(false);
+  const [viewing, setViewing] = useState(false);
 
   const runGeneration = async (params: {
     feedback?: string;
@@ -44,11 +94,28 @@ export default function GenerateForm({ isReady }: Props) {
         jobFile,
         feedback: params.feedback,
         previousGenerationId: params.previousGenerationId,
+        pdfFormat,
       });
       setResult(response);
       setShowFeedback(false);
       setFeedback("");
       setStep(STEPS.length - 1);
+      setSavedPath(null);
+
+      // Desktop: ask where to save right after generation
+      try {
+        const path = await savePdfAs(response.id, response.pdf_filename);
+        setSavedPath(path);
+        if (!path) {
+          setError("No se eligió carpeta para guardar. Puedes visualizar y guardar después.");
+        }
+      } catch (saveErr) {
+        setError(
+          saveErr instanceof Error
+            ? saveErr.message
+            : "El PDF se generó, pero no se pudo guardar."
+        );
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Error al generar CV");
     } finally {
@@ -59,6 +126,7 @@ export default function GenerateForm({ isReady }: Props) {
 
   const handleGenerate = async () => {
     setResult(null);
+    setSavedPath(null);
     await runGeneration({});
   };
 
@@ -73,16 +141,16 @@ export default function GenerateForm({ isReady }: Props) {
     });
   };
 
-  const handleDownload = async () => {
+  const handleView = async () => {
     if (!result) return;
     setError(null);
-    setDownloading(true);
+    setViewing(true);
     try {
-      await downloadPdf(result.id, result.pdf_filename);
+      await viewPdf(result.id, result.pdf_filename, result.pdf_path);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "No se pudo descargar el PDF");
+      setError(err instanceof Error ? err.message : "No se pudo abrir el PDF");
     } finally {
-      setDownloading(false);
+      setViewing(false);
     }
   };
 
@@ -122,6 +190,45 @@ export default function GenerateForm({ isReady }: Props) {
       />
       {jobFile && <p className="muted">Archivo seleccionado: {jobFile.name}</p>}
 
+      <fieldset className="format-picker" disabled={loading || showFeedback}>
+        <legend>Formato del PDF</legend>
+        <div className="format-options">
+          {PDF_FORMATS.map((fmt) => (
+            <label
+              key={fmt.id}
+              className={`format-option ${pdfFormat === fmt.id ? "selected" : ""}`}
+            >
+              <input
+                type="radio"
+                name="pdf-format"
+                value={fmt.id}
+                checked={pdfFormat === fmt.id}
+                onChange={() => setPdfFormat(fmt.id)}
+              />
+              <span
+                className={`format-swatch layout-${fmt.layout}`}
+                style={
+                  {
+                    "--swatch-sidebar": fmt.sidebar,
+                    "--swatch-accent": fmt.accent,
+                    "--swatch-content": fmt.content,
+                  } as CSSProperties
+                }
+                aria-hidden="true"
+              >
+                <span className="format-swatch-bar" />
+                <span className="format-swatch-body">
+                  <span className="format-swatch-line" />
+                  <span className="format-swatch-line short" />
+                  <span className="format-swatch-dot" />
+                </span>
+              </span>
+              <span className="format-label">{fmt.label}</span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
       {error && <div className="error">{error}</div>}
 
       {loading && (
@@ -152,7 +259,10 @@ export default function GenerateForm({ isReady }: Props) {
 
       {result && (
         <div style={{ marginTop: 20 }}>
-          <div className="success">PDF generado: {result.pdf_filename}</div>
+          <div className="success">
+            PDF generado: {result.pdf_filename}
+            {savedPath ? `\nGuardado en: ${savedPath}` : ""}
+          </div>
           <div className="preview-box">
             <strong>{result.adapted_content.nombre}</strong>
             {"\n"}
@@ -177,10 +287,10 @@ export default function GenerateForm({ isReady }: Props) {
           <div style={{ marginTop: 12, display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button
               className="secondary"
-              onClick={handleDownload}
-              disabled={loading || downloading}
+              onClick={handleView}
+              disabled={loading || viewing}
             >
-              {downloading ? "Descargando..." : "Descargar PDF"}
+              {viewing ? "Abriendo..." : "Visualizar"}
             </button>
             {!showFeedback ? (
               <button

@@ -10,8 +10,9 @@ from sqlalchemy.orm import Session
 
 from app.config import GENERATED_DIR
 from app.db import get_db
-from app.models import Generation, Profile
-from app.schemas import GenerateResponse
+from app.models import Generation
+from app.routers.profile import get_active_profile
+from app.schemas import PDF_FORMATS, GenerateResponse
 from app.services.crypto import decrypt_value
 from app.services.gemini import adapt_cv_with_gemini
 from app.services.github import fetch_github_context
@@ -21,14 +22,7 @@ from app.services.pdf_generator import generate_cv_pdf
 router = APIRouter(prefix="/api", tags=["generate"])
 
 
-def _get_profile(db: Session) -> Profile:
-    profile = db.get(Profile, 1)
-    if not profile:
-        raise HTTPException(status_code=400, detail="Configura tu perfil primero.")
-    return profile
-
-
-def _profile_personal_info(profile: Profile) -> dict[str, str | None]:
+def _profile_personal_info(profile) -> dict[str, str | None]:
     return {
         "full_name": profile.full_name,
         "email": profile.email,
@@ -45,14 +39,22 @@ async def generate_cv(
     job_file: UploadFile | None = File(None),
     feedback: str | None = Form(None),
     previous_generation_id: int | None = Form(None),
+    pdf_format: str | None = Form("navy"),
     db: Session = Depends(get_db),
 ):
-    profile = _get_profile(db)
+    profile = get_active_profile(db)
 
     if not profile.cv_text:
         raise HTTPException(status_code=400, detail="Sube tu CV base primero.")
     if not profile.api_key_encrypted:
         raise HTTPException(status_code=400, detail="Configura tu API key de Gemini.")
+
+    fmt = (pdf_format or "navy").strip().lower()
+    if fmt not in PDF_FORMATS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Formato PDF inválido. Usa uno de: {', '.join(PDF_FORMATS)}",
+        )
 
     previous_content: dict | None = None
     parsed_job: str | None = None
@@ -61,6 +63,8 @@ async def generate_cv(
     if previous_generation_id:
         previous = db.get(Generation, previous_generation_id)
         if not previous:
+            raise HTTPException(status_code=404, detail="Generación anterior no encontrada.")
+        if previous.profile_id != profile.id:
             raise HTTPException(status_code=404, detail="Generación anterior no encontrada.")
         if not (feedback or "").strip():
             raise HTTPException(
@@ -98,6 +102,7 @@ async def generate_cv(
             email=profile.email,
             phone=profile.phone,
             location=profile.location,
+            pdf_format=fmt,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -105,6 +110,7 @@ async def generate_cv(
         raise HTTPException(status_code=500, detail=f"Error al generar el CV: {exc}") from exc
 
     generation = Generation(
+        profile_id=profile.id,
         job_title=title,
         job_text=parsed_job,
         adapted_content_json=adapted.model_dump_json(),
@@ -121,5 +127,6 @@ async def generate_cv(
         job_title=generation.job_title,
         adapted_content=adapted,
         pdf_filename=generation.pdf_filename,
+        pdf_path=generation.pdf_path,
         created_at=generation.created_at,
     )

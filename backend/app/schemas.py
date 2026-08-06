@@ -3,9 +3,18 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+
+PdfFormat = Literal["navy", "classic", "minimal", "emerald"]
+PDF_FORMATS: tuple[str, ...] = ("navy", "classic", "minimal", "emerald")
+
+CvLanguage = Literal["auto", "es", "en"]
+CV_LANGUAGES: tuple[str, ...] = ("auto", "es", "en")
+
+CreativityLevel = Literal["low", "medium", "high"]
+CREATIVITY_LEVELS: tuple[str, ...] = ("low", "medium", "high")
 
 
 class ProfileUpdate(BaseModel):
@@ -20,6 +29,9 @@ class ProfileUpdate(BaseModel):
 
 
 class ProfileResponse(BaseModel):
+    id: int
+    display_name: str
+    is_active: bool = True
     github_url: str | None = None
     linkedin_url: str | None = None
     has_api_key: bool = False
@@ -33,6 +45,22 @@ class ProfileResponse(BaseModel):
     cv_uploaded_at: datetime | None = None
     is_ready: bool = False
     missing: list[str] = Field(default_factory=list)
+
+
+class ProfileSummary(BaseModel):
+    id: int
+    display_name: str
+    is_active: bool
+    is_ready: bool
+
+
+class ProfileCreate(BaseModel):
+    display_name: str
+    activate: bool = True
+
+
+class ProfileRename(BaseModel):
+    display_name: str
 
 
 class CVUploadResponse(BaseModel):
@@ -76,6 +104,7 @@ class GenerateResponse(BaseModel):
     job_title: str
     adapted_content: AdaptedCVContent
     pdf_filename: str
+    pdf_path: str
     created_at: datetime
 
 
@@ -83,6 +112,7 @@ class GenerationSummary(BaseModel):
     id: int
     job_title: str
     pdf_filename: str
+    pdf_path: str
     created_at: datetime
 
 
@@ -92,4 +122,5 @@ class GenerationDetail(BaseModel):
     job_text: str
     adapted_content: dict[str, Any]
     pdf_filename: str
+    pdf_path: str
     created_at: datetime

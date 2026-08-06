@@ -5,17 +5,70 @@ from __future__ import annotations
 import json
 import re
 import time
-from typing import Any
+from typing import Any, Literal
 
 import google.generativeai as genai
 
 from app.config import GEMINI_MAX_RETRIES, GEMINI_MODELS
 from app.schemas import AdaptedCVContent
 
-GENERATION_CONFIG = {
-    "temperature": 0.4,
-    "response_mime_type": "application/json",
+CvLanguage = Literal["auto", "es", "en"]
+CreativityLevel = Literal["low", "medium", "high"]
+
+CREATIVITY_TEMPERATURE: dict[str, float] = {
+    "low": 0.3,
+    "medium": 0.55,
+    "high": 0.85,
 }
+
+CREATIVITY_INSTRUCTIONS: dict[str, str] = {
+    "low": """NIVEL DE CREATIVIDAD: BAJO (conservador)
+- Mantén la estructura y el tono cercanos al CV original.
+- Reordena ligeramente y destaca lo ya relevante para la oferta.
+- Reformula solo lo necesario; no reescribas de forma agresiva.""",
+    "medium": """NIVEL DE CREATIVIDAD: MEDIO (adaptación orientada)
+- Reescribe título profesional, resumen y logros para alinearlos con la oferta.
+- Prioriza y reordena experiencia/habilidades según relevancia para el puesto.
+- Usa vocabulario y keywords de la oferta cuando coincidan con experiencia real.
+- El resultado debe sentirse escrito para ESTA postulación, no una copia del CV base.""",
+    "high": """NIVEL DE CREATIVIDAD: ALTO (adaptación máxima)
+- Reencuadra con fuerza el perfil hacia el puesto: título, resumen y bullets deben resonar con la oferta.
+- Reordena agresivamente: lo más relevante primero; omite o acorta lo poco útil para este rol.
+- Reformula logros con el lenguaje de la oferta (sin inventar hechos).
+- Selecciona y prioriza habilidades que coincidan con requisitos; deja el resto al final o fuera.
+- El CV debe parecer escrito específicamente para esta vacante, no una variante genérica del original.""",
+}
+
+
+def _language_instruction(language: str) -> str:
+    if language == "en":
+        return (
+            "IDIOMA DEL DOCUMENTO: inglés. "
+            "Todo el contenido textual del CV (título, resumen, logros, educación, proyectos, idiomas) "
+            "debe estar en inglés, aunque la oferta o el CV original estén en otro idioma."
+        )
+    if language == "es":
+        return (
+            "IDIOMA DEL DOCUMENTO: español. "
+            "Todo el contenido textual del CV (título, resumen, logros, educación, proyectos, idiomas) "
+            "debe estar en español, aunque la oferta o el CV original estén en otro idioma."
+        )
+    return (
+        "IDIOMA DEL DOCUMENTO: automáticamente según la oferta. "
+        "Si la oferta está en inglés, genera el CV en inglés; si está en español, en español. "
+        "Si la oferta es mixta, prioriza el idioma predominante del texto de la oferta."
+    )
+
+
+def _adaptation_rules() -> str:
+    return """ADAPTACIÓN A LA POSTULACIÓN (obligatorio):
+- Analiza requisitos, responsabilidades y keywords de la oferta antes de redactar.
+- "titulo_profesional" debe orientarse al rol solicitado (sin inventar un cargo falso); refleja el encaje con la vacante.
+- "resumen" debe responder a: por qué este candidato encaja en ESTA oferta (3-5 oraciones). Incluye tecnologías/competencias pedidas que sí consten en el CV.
+- En cada experiencia, prioriza logros alineados con la oferta; reformúlalos para evidenciar impacto relevante; deja o acorta lo genérico.
+- "habilidades": ordena primero las que coinciden con la oferta; no copies la lista del CV base sin filtrar.
+- NO copies párrafos del CV original casi literales: reescribe con foco en la vacante.
+- Mantén veracidad: solo hechos presentes en el CV original, perfil o GitHub."""
 
 
 def _build_prompt(
@@ -26,9 +79,12 @@ def _build_prompt(
     personal_info: dict[str, str | None],
     previous_content: dict[str, Any] | None = None,
     feedback: str | None = None,
+    language: str = "auto",
+    creativity: str = "medium",
 ) -> str:
     linkedin_line = linkedin_url or "No proporcionado"
     github_json = json.dumps(github_context, ensure_ascii=False, indent=2)
+    creativity_key = creativity if creativity in CREATIVITY_INSTRUCTIONS else "medium"
 
     personal_lines = []
     for key, label in [
@@ -57,14 +113,14 @@ FEEDBACK DEL USUARIO (aplicar obligatoriamente):
 {feedback.strip()}
 """
 
-    return f"""Eres un experto en redacción de CVs profesionales.
+    return f"""Eres un experto en redacción de CVs profesionales orientados a ATS y a postulaciones concretas.
 
-Tu tarea es adaptar el CV del candidato a la siguiente oferta de trabajo, reescribiendo el contenido para destacar la experiencia y habilidades más relevantes.
+Tu tarea es ADAPTAR el CV del candidato a la oferta de trabajo: el resultado debe ser claramente distinto del CV base y alineado con los requisitos del puesto.
 
 REGLAS ESTRICTAS:
 - NO inventes experiencia, empresas, títulos, fechas ni logros que no estén en el CV original o la información personal del perfil.
 - Si hay datos de GitHub disponibles, úsalos solo como referencia secundaria; si no hay GitHub, ignora esa sección por completo.
-- Puedes reformular, condensar y reordenar información existente.
+- Puedes reformular, condensar, reordenar y seleccionar información existente.
 - Prioriza SIEMPRE la experiencia laboral profesional sobre proyectos personales o repos de GitHub.
 - La sección "proyectos_destacados" es SECUNDARIA: incluye como máximo 1-2 proyectos y solo si son directamente relevantes para la oferta. Si no hay proyectos claramente relevantes, devuelve una lista vacía [].
 - Usa GitHub solo para complementar habilidades técnicas cuando sea coherente con el CV; no conviertas repos personales en experiencia laboral.
@@ -72,8 +128,12 @@ REGLAS ESTRICTAS:
 - Incorpora email, teléfono y ubicación del perfil cuando estén disponibles (no inventes contacto).
 - Usa las notas personales del perfil para enriquecer el resumen o habilidades cuando sea pertinente.
 - El tono debe ser profesional, directo y con impacto.
-- Si la oferta está en inglés, genera el CV en inglés; si está en español, en español.
+- {_language_instruction(language)}
 - Responde ÚNICAMENTE con JSON válido, sin markdown ni texto adicional.
+
+{_adaptation_rules()}
+
+{CREATIVITY_INSTRUCTIONS[creativity_key]}
 
 ESTILO REDACCIONAL (CV en español):
 - Ordena "experiencia" en orden cronológico inverso: del puesto más reciente al más antiguo, según el campo "periodo".
@@ -87,6 +147,7 @@ ESTILO REDACCIONAL (CV en español):
 ESTILO REDACCIONAL (CV en inglés):
 - Ordena "experiencia" en reverse chronological order (most recent first).
 - Usa verbos de acción en pasado en logros (Developed, Led, Implemented…).
+- Title and summary should use natural English professional tone (no third-person "he/she is").
 
 LinkedIn (solo referencia, no scrapear): {linkedin_line}
 
@@ -184,10 +245,22 @@ def _quota_error_message(exc: Exception) -> str:
     )
 
 
-def _generate_with_model(api_key: str, model_name: str, prompt: str) -> str:
+def _generation_config(creativity: str) -> dict[str, Any]:
+    temperature = CREATIVITY_TEMPERATURE.get(creativity, CREATIVITY_TEMPERATURE["medium"])
+    return {
+        "temperature": temperature,
+        "response_mime_type": "application/json",
+    }
+
+
+def _generate_with_model(
+    api_key: str, model_name: str, prompt: str, creativity: str
+) -> str:
     genai.configure(api_key=api_key)
     model = genai.GenerativeModel(model_name)
-    response = model.generate_content(prompt, generation_config=GENERATION_CONFIG)
+    response = model.generate_content(
+        prompt, generation_config=_generation_config(creativity)
+    )
     raw = response.text or ""
     if not raw.strip():
         raise ValueError("Gemini no devolvió contenido.")
@@ -203,6 +276,8 @@ def adapt_cv_with_gemini(
     personal_info: dict[str, str | None] | None = None,
     previous_content: dict[str, Any] | None = None,
     feedback: str | None = None,
+    language: str = "auto",
+    creativity: str = "medium",
 ) -> AdaptedCVContent:
     prompt = _build_prompt(
         cv_text,
@@ -212,13 +287,15 @@ def adapt_cv_with_gemini(
         personal_info or {},
         previous_content,
         feedback,
+        language=language,
+        creativity=creativity,
     )
     last_quota_error: Exception | None = None
 
     for model_name in GEMINI_MODELS:
         for attempt in range(GEMINI_MAX_RETRIES):
             try:
-                raw = _generate_with_model(api_key, model_name, prompt)
+                raw = _generate_with_model(api_key, model_name, prompt, creativity)
                 data = _extract_json(raw)
                 return _sort_experience(AdaptedCVContent.model_validate(data))
             except ValueError:

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { deleteGeneration, downloadPdf, type GenerationSummary } from "../api/client";
+import { deleteGeneration, viewPdf, type GenerationSummary } from "../api/client";
 
 interface Props {
   item: GenerationSummary;
@@ -7,7 +7,7 @@ interface Props {
 }
 
 export default function GenerationCard({ item, onDeleted }: Props) {
-  const [downloading, setDownloading] = useState(false);
+  const [viewing, setViewing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handleDelete = async () => {
@@ -16,15 +16,15 @@ export default function GenerationCard({ item, onDeleted }: Props) {
     onDeleted();
   };
 
-  const handleDownload = async () => {
+  const handleView = async () => {
     setError(null);
-    setDownloading(true);
+    setViewing(true);
     try {
-      await downloadPdf(item.id, item.pdf_filename);
+      await viewPdf(item.id, item.pdf_filename, item.pdf_path);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "No se pudo descargar el PDF");
+      setError(err instanceof Error ? err.message : "No se pudo abrir el PDF");
     } finally {
-      setDownloading(false);
+      setViewing(false);
     }
   };
 
@@ -38,8 +38,8 @@ export default function GenerationCard({ item, onDeleted }: Props) {
         {error && <div className="error" style={{ marginTop: 6 }}>{error}</div>}
       </div>
       <div style={{ display: "flex", gap: 8 }}>
-        <button className="secondary" onClick={handleDownload} disabled={downloading}>
-          {downloading ? "Descargando..." : "Descargar"}
+        <button className="secondary" onClick={handleView} disabled={viewing}>
+          {viewing ? "Abriendo..." : "Visualizar"}
         </button>
         <button className="danger" onClick={handleDelete}>
           Eliminar

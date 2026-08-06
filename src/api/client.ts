@@ -1,6 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeFile } from "@tauri-apps/plugin-fs";
+import { openPath } from "@tauri-apps/plugin-opener";
 
 let cachedBaseUrl: string | null = null;
 
@@ -19,7 +20,19 @@ export async function apiFetch(path: string, init?: RequestInit): Promise<Respon
   return fetch(`${base}${path}`, init);
 }
 
+export type PdfFormat = "navy" | "classic" | "minimal" | "emerald";
+
+export interface ProfileSummary {
+  id: number;
+  display_name: string;
+  is_active: boolean;
+  is_ready: boolean;
+}
+
 export interface Profile {
+  id: number;
+  display_name: string;
+  is_active: boolean;
   github_url: string | null;
   linkedin_url: string | null;
   has_api_key: boolean;
@@ -50,6 +63,7 @@ export interface GenerationSummary {
   id: number;
   job_title: string;
   pdf_filename: string;
+  pdf_path: string;
   created_at: string;
 }
 
@@ -82,7 +96,50 @@ export interface GenerateResponse {
   job_title: string;
   adapted_content: AdaptedCVContent;
   pdf_filename: string;
+  pdf_path: string;
   created_at: string;
+}
+
+async function readError(res: Response, fallback: string): Promise<string> {
+  const err = await res.json().catch(() => ({ detail: res.statusText }));
+  return typeof err.detail === "string" ? err.detail : fallback;
+}
+
+export async function listProfiles(): Promise<ProfileSummary[]> {
+  const res = await apiFetch("/api/profiles");
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+export async function createProfile(displayName: string, activate = true): Promise<ProfileSummary> {
+  const res = await apiFetch("/api/profiles", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ display_name: displayName, activate }),
+  });
+  if (!res.ok) throw new Error(await readError(res, "Error al crear perfil"));
+  return res.json();
+}
+
+export async function activateProfile(id: number): Promise<ProfileSummary> {
+  const res = await apiFetch(`/api/profiles/${id}/activate`, { method: "POST" });
+  if (!res.ok) throw new Error(await readError(res, "Error al cambiar de perfil"));
+  return res.json();
+}
+
+export async function renameProfile(id: number, displayName: string): Promise<ProfileSummary> {
+  const res = await apiFetch(`/api/profiles/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ display_name: displayName }),
+  });
+  if (!res.ok) throw new Error(await readError(res, "Error al renombrar perfil"));
+  return res.json();
+}
+
+export async function deleteProfile(id: number): Promise<void> {
+  const res = await apiFetch(`/api/profiles/${id}`, { method: "DELETE" });
+  if (!res.ok) throw new Error(await readError(res, "Error al eliminar perfil"));
 }
 
 export async function getProfile(): Promise<Profile> {
@@ -97,10 +154,7 @@ export async function updateProfile(data: ProfileUpdate): Promise<Profile> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || "Error al guardar perfil");
-  }
+  if (!res.ok) throw new Error(await readError(res, "Error al guardar perfil"));
   return res.json();
 }
 
@@ -108,10 +162,7 @@ export async function uploadCV(file: File): Promise<void> {
   const form = new FormData();
   form.append("file", file);
   const res = await apiFetch("/api/profile/cv", { method: "POST", body: form });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || "Error al subir CV");
-  }
+  if (!res.ok) throw new Error(await readError(res, "Error al subir CV"));
 }
 
 export async function generateCV(params: {
@@ -120,6 +171,7 @@ export async function generateCV(params: {
   jobFile?: File | null;
   feedback?: string;
   previousGenerationId?: number;
+  pdfFormat?: PdfFormat;
 }): Promise<GenerateResponse> {
   const form = new FormData();
   if (params.jobTitle) form.append("job_title", params.jobTitle);
@@ -129,12 +181,10 @@ export async function generateCV(params: {
   if (params.previousGenerationId != null) {
     form.append("previous_generation_id", String(params.previousGenerationId));
   }
+  if (params.pdfFormat) form.append("pdf_format", params.pdfFormat);
 
   const res = await apiFetch("/api/generate", { method: "POST", body: form });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || "Error al generar CV");
-  }
+  if (!res.ok) throw new Error(await readError(res, "Error al generar CV"));
   return res.json();
 }
 
@@ -156,7 +206,16 @@ export async function getGeneratedDir(): Promise<string> {
   return data.path;
 }
 
-async function downloadPdfWeb(blob: Blob, filename: string): Promise<void> {
+async function fetchPdfBytes(id: number): Promise<Uint8Array<ArrayBuffer>> {
+  const res = await apiFetch(`/api/history/${id}/pdf`);
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    throw new Error(detail || "No se pudo obtener el PDF");
+  }
+  return new Uint8Array(await res.arrayBuffer());
+}
+
+function downloadPdfWeb(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -167,26 +226,54 @@ async function downloadPdfWeb(blob: Blob, filename: string): Promise<void> {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export async function downloadPdf(id: number, filename: string): Promise<void> {
-  const res = await apiFetch(`/api/history/${id}/pdf`);
-  if (!res.ok) {
-    const detail = await res.text().catch(() => "");
-    throw new Error(detail || "No se pudo descargar el PDF");
-  }
+function openPdfWeb(blob: Blob): void {
+  const url = URL.createObjectURL(blob);
+  window.open(url, "_blank", "noopener,noreferrer");
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
 
-  const bytes = new Uint8Array(await res.arrayBuffer());
+/** Ask where to save the PDF and write it. Returns the path, or null if cancelled. */
+export async function savePdfAs(id: number, filename: string): Promise<string | null> {
+  const bytes = await fetchPdfBytes(id);
 
   if (isTauri()) {
     const path = await save({
       defaultPath: filename,
       filters: [{ name: "PDF", extensions: ["pdf"] }],
     });
-    if (!path) return;
+    if (!path) return null;
     await writeFile(path, bytes);
-    return;
+    return path;
   }
 
-  await downloadPdfWeb(new Blob([bytes], { type: "application/pdf" }), filename);
+  downloadPdfWeb(new Blob([bytes], { type: "application/pdf" }), filename);
+  return null;
+}
+
+async function resolveGeneratedPdfPath(id: number, knownPath?: string | null): Promise<string> {
+  if (knownPath) return knownPath;
+  const res = await apiFetch(`/api/history/${id}`);
+  if (!res.ok) throw new Error(await res.text());
+  const data = (await res.json()) as { pdf_path?: string };
+  if (!data.pdf_path) throw new Error("No se encontró la ruta del PDF generado.");
+  return data.pdf_path;
+}
+
+/** Open the already-generated PDF in the system viewer (no save dialog). */
+export async function viewPdf(
+  id: number,
+  _filename?: string,
+  knownPath?: string | null,
+): Promise<string | null> {
+  if (isTauri()) {
+    const path = await resolveGeneratedPdfPath(id, knownPath);
+    await openPath(path);
+    return path;
+  }
+
+  const bytes = await fetchPdfBytes(id);
+  openPdfWeb(new Blob([bytes], { type: "application/pdf" }));
+  return null;
 }
 
 export async function waitForBackend(timeoutMs = 30000): Promise<void> {
