@@ -2005,8 +2005,9 @@ dependencies = [
 
 [[package]]
 name = "mi-cv"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
+ "libc",
  "reqwest 0.12.28",
  "serde",
  "serde_json",

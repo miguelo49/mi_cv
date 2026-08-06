@@ -1,0 +1,2 @@
+# Opcional: solo para empaquetar el sidecar (scripts/build-sidecar.sh lo instala solo).
+pyinstaller>=6.0

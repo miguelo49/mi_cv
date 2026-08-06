@@ -22,3 +22,6 @@ sudo apt-get update
 sudo apt-get install -y "${PACKAGES[@]}"
 echo ""
 echo "Listo. Ahora ejecuta: npm run tauri:dev"
+echo ""
+echo "Para generar el instalable: npm run tauri:build"
+echo "En la máquina destino (PDFs), una vez: ./scripts/install-runtime-deps.sh"

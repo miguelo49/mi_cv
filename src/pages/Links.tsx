@@ -94,7 +94,7 @@ export default function LinksPage({ onProfileChange }: { onProfileChange: () => 
         <input
           id="api-key"
           type="password"
-          placeholder={profile?.has_api_key ? `Configurada (${profile.api_key_hint})` : "AIza..."}
+          placeholder={profile?.has_api_key ? "Configurada (oculta)" : "AIza..."}
           value={apiKey}
           onChange={(e) => setApiKey(e.target.value)}
         />

@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Entrypoint for the FastAPI sidecar managed by Tauri."""
+"""Entrypoint for the FastAPI sidecar managed by Tauri.
+
+Works both from source (dev) and as a PyInstaller frozen binary (release).
+"""
 
 from __future__ import annotations
 
@@ -7,6 +10,18 @@ import argparse
 import os
 import sys
 from pathlib import Path
+
+
+def _prepare_sys_path() -> None:
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        meipass = Path(sys._MEIPASS)
+        if str(meipass) not in sys.path:
+            sys.path.insert(0, str(meipass))
+        return
+
+    backend_root = Path(__file__).resolve().parent
+    if str(backend_root) not in sys.path:
+        sys.path.insert(0, str(backend_root))
 
 
 def main() -> None:
@@ -18,20 +33,20 @@ def main() -> None:
     data_dir = Path(args.data_dir).resolve()
     data_dir.mkdir(parents=True, exist_ok=True)
 
+    # Must be set before importing app (config reads APP_DATA_DIR at import time).
     os.environ["APP_DATA_DIR"] = str(data_dir)
     os.environ["MICV_PORT"] = str(args.port)
 
-    backend_root = Path(__file__).resolve().parent
-    if str(backend_root) not in sys.path:
-        sys.path.insert(0, str(backend_root))
+    _prepare_sys_path()
 
     import uvicorn
+    from app.main import app
 
     uvicorn.run(
-        "app.main:app",
+        app,
         host="127.0.0.1",
         port=args.port,
-        log_level="info",
+        log_level="warning",
     )
 
 

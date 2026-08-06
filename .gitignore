@@ -9,6 +9,10 @@ backend/app/**/__pycache__/
 # Build
 dist/
 src-tauri/target/
+backend/build/
+backend/dist/
+backend/*.spec.bak
+release/
 
 # App data (local dev fallback)
 data/

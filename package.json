@@ -1,7 +1,7 @@
 {
   "name": "mi-cv",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build"
+    "build:sidecar": "bash scripts/build-sidecar.sh",
+    "tauri:build": "bash scripts/build.sh"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.2.0",

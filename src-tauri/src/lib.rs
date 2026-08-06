@@ -42,6 +42,41 @@ fn resolve_python(project_root: &Path) -> PathBuf {
     PathBuf::from("python3")
 }
 
+/// Dev: Python + run_sidecar.py. Release: bundled PyInstaller binary next to the app.
+fn resolve_backend(project_root: &Path) -> Result<(PathBuf, Vec<String>), String> {
+    if cfg!(debug_assertions) {
+        let python = resolve_python(project_root);
+        let script = project_root.join("backend/run_sidecar.py");
+        if !script.exists() {
+            return Err(format!(
+                "No se encontró run_sidecar.py en {}",
+                script.display()
+            ));
+        }
+        return Ok((python, vec![script.to_string_lossy().into_owned()]));
+    }
+
+    let mut sidecar = std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .parent()
+        .ok_or_else(|| "No se pudo resolver el directorio del ejecutable".to_string())?
+        .to_path_buf();
+
+    #[cfg(windows)]
+    sidecar.push("micv-backend.exe");
+    #[cfg(not(windows))]
+    sidecar.push("micv-backend");
+
+    if !sidecar.exists() {
+        return Err(format!(
+            "No se encontró el backend embebido en {}. Recompila con: npm run tauri:build",
+            sidecar.display()
+        ));
+    }
+
+    Ok((sidecar, Vec::new()))
+}
+
 fn wait_for_health(api_url: &str) -> Result<(), String> {
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(2))
@@ -49,7 +84,8 @@ fn wait_for_health(api_url: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
 
     let health_url = format!("{api_url}/api/health");
-    let deadline = Instant::now() + Duration::from_secs(30);
+    // PyInstaller cold start can be slow the first time.
+    let deadline = Instant::now() + Duration::from_secs(90);
 
     while Instant::now() < deadline {
         if let Ok(resp) = client.get(&health_url).send() {
@@ -57,23 +93,15 @@ fn wait_for_health(api_url: &str) -> Result<(), String> {
                 return Ok(());
             }
         }
-        std::thread::sleep(Duration::from_millis(300));
+        std::thread::sleep(Duration::from_millis(400));
     }
 
-    Err("El backend Python no respondió a tiempo.".into())
+    Err("El backend no respondió a tiempo.".into())
 }
 
 fn spawn_sidecar(app: &tauri::App) -> Result<String, String> {
     let root = project_root();
-    let python = resolve_python(&root);
-    let run_sidecar = root.join("backend/run_sidecar.py");
-
-    if !run_sidecar.exists() {
-        return Err(format!(
-            "No se encontró run_sidecar.py en {}",
-            run_sidecar.display()
-        ));
-    }
+    let (program, prefix_args) = resolve_backend(&root)?;
 
     let data_dir = app
         .path()
@@ -82,19 +110,36 @@ fn spawn_sidecar(app: &tauri::App) -> Result<String, String> {
     fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
 
     let port = find_free_port();
-    let mut cmd = Command::new(python);
-    cmd.arg(run_sidecar)
+    let mut cmd = Command::new(&program);
+    cmd.args(&prefix_args)
         .arg("--port")
         .arg(port.to_string())
         .arg("--data-dir")
         .arg(&data_dir)
-        .current_dir(&root)
         .stdout(Stdio::null())
         .stderr(Stdio::null());
 
+    // Own process group so we can kill PyInstaller bootloader + child together.
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setpgid(0, 0);
+                Ok(())
+            });
+        }
+    }
+
+    if cfg!(debug_assertions) {
+        cmd.current_dir(&root);
+    }
+
     let child = cmd.spawn().map_err(|e| {
         format!(
-            "No se pudo iniciar el sidecar Python: {e}. ¿Ejecutaste scripts/setup.sh?"
+            "No se pudo iniciar el backend ({program}): {e}. \
+             En desarrollo: ./scripts/setup.sh. En release: npm run build:sidecar",
+            program = program.display()
         )
     })?;
 
@@ -110,8 +155,20 @@ fn spawn_sidecar(app: &tauri::App) -> Result<String, String> {
 
 fn kill_sidecar(state: &SidecarState) {
     if let Some(mut child) = state.child.lock().unwrap().take() {
-        let _ = child.kill();
-        let _ = child.wait();
+        #[cfg(unix)]
+        {
+            let pid = child.id() as i32;
+            unsafe {
+                // Kill entire process group (PyInstaller onefile spawns a child).
+                libc::kill(-pid, libc::SIGTERM);
+            }
+            let _ = child.wait();
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
