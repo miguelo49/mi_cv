@@ -701,6 +701,67 @@ input[type="file"] {
   color: #1a3a6e;
 }
 
+.gen-options-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.gen-option-group {
+  margin-bottom: 0;
+}
+
+.chip-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chip-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 2px solid transparent;
+  cursor: pointer;
+  min-width: 88px;
+  color: #1a3a6e;
+  background: rgba(255, 255, 255, 0.45);
+}
+
+.chip-option input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.chip-option.selected {
+  border-color: #3d7edb;
+  background: rgba(110, 182, 255, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+.chip-label {
+  font-weight: 700;
+  font-size: 0.82rem;
+}
+
+.chip-hint {
+  font-size: 0.68rem;
+  font-weight: 500;
+  color: #4a6280;
+  line-height: 1.25;
+}
+
+@media (max-width: 720px) {
+  .gen-options-row {
+    grid-template-columns: 1fr;
+  }
+}
+
 .format-options {
   display: flex;
   flex-wrap: wrap;

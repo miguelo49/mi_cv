@@ -3,6 +3,8 @@ import {
   generateCV,
   savePdfAs,
   viewPdf,
+  type CreativityLevel,
+  type CvLanguage,
   type GenerateResponse,
   type PdfFormat,
 } from "../api/client";
@@ -56,6 +58,22 @@ const PDF_FORMATS: Array<{
   },
 ];
 
+const LANGUAGE_OPTIONS: Array<{ id: CvLanguage; label: string; hint: string }> = [
+  { id: "auto", label: "Auto", hint: "Según la oferta" },
+  { id: "es", label: "Español", hint: "Forzar ES" },
+  { id: "en", label: "English", hint: "Forzar EN" },
+];
+
+const CREATIVITY_OPTIONS: Array<{
+  id: CreativityLevel;
+  label: string;
+  hint: string;
+}> = [
+  { id: "low", label: "Baja", hint: "Cercano al CV base" },
+  { id: "medium", label: "Media", hint: "Adaptado a la oferta" },
+  { id: "high", label: "Alta", hint: "Máxima personalización" },
+];
+
 interface Props {
   isReady: boolean;
 }
@@ -66,6 +84,8 @@ export default function GenerateForm({ isReady }: Props) {
   const [jobText, setJobText] = useState("");
   const [jobFile, setJobFile] = useState<File | null>(null);
   const [pdfFormat, setPdfFormat] = useState<PdfFormat>("navy");
+  const [language, setLanguage] = useState<CvLanguage>("auto");
+  const [creativity, setCreativity] = useState<CreativityLevel>("medium");
   const [loading, setLoading] = useState(false);
   const [step, setStep] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -95,6 +115,8 @@ export default function GenerateForm({ isReady }: Props) {
         feedback: params.feedback,
         previousGenerationId: params.previousGenerationId,
         pdfFormat,
+        language,
+        creativity,
       });
       setResult(response);
       setShowFeedback(false);
@@ -189,6 +211,54 @@ export default function GenerateForm({ isReady }: Props) {
         disabled={loading || showFeedback}
       />
       {jobFile && <p className="muted">Archivo seleccionado: {jobFile.name}</p>}
+
+      <div className="gen-options-row">
+        <fieldset className="format-picker gen-option-group" disabled={loading || showFeedback}>
+          <legend>Idioma del documento</legend>
+          <div className="chip-options">
+            {LANGUAGE_OPTIONS.map((opt) => (
+              <label
+                key={opt.id}
+                className={`chip-option ${language === opt.id ? "selected" : ""}`}
+                title={opt.hint}
+              >
+                <input
+                  type="radio"
+                  name="cv-language"
+                  value={opt.id}
+                  checked={language === opt.id}
+                  onChange={() => setLanguage(opt.id)}
+                />
+                <span className="chip-label">{opt.label}</span>
+                <span className="chip-hint">{opt.hint}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+
+        <fieldset className="format-picker gen-option-group" disabled={loading || showFeedback}>
+          <legend>Creatividad / adaptación</legend>
+          <div className="chip-options">
+            {CREATIVITY_OPTIONS.map((opt) => (
+              <label
+                key={opt.id}
+                className={`chip-option ${creativity === opt.id ? "selected" : ""}`}
+                title={opt.hint}
+              >
+                <input
+                  type="radio"
+                  name="cv-creativity"
+                  value={opt.id}
+                  checked={creativity === opt.id}
+                  onChange={() => setCreativity(opt.id)}
+                />
+                <span className="chip-label">{opt.label}</span>
+                <span className="chip-hint">{opt.hint}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      </div>
 
       <fieldset className="format-picker" disabled={loading || showFeedback}>
         <legend>Formato del PDF</legend>

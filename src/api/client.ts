@@ -21,6 +21,8 @@ export async function apiFetch(path: string, init?: RequestInit): Promise<Respon
 }
 
 export type PdfFormat = "navy" | "classic" | "minimal" | "emerald";
+export type CvLanguage = "auto" | "es" | "en";
+export type CreativityLevel = "low" | "medium" | "high";
 
 export interface ProfileSummary {
   id: number;
@@ -172,6 +174,8 @@ export async function generateCV(params: {
   feedback?: string;
   previousGenerationId?: number;
   pdfFormat?: PdfFormat;
+  language?: CvLanguage;
+  creativity?: CreativityLevel;
 }): Promise<GenerateResponse> {
   const form = new FormData();
   if (params.jobTitle) form.append("job_title", params.jobTitle);
@@ -182,6 +186,8 @@ export async function generateCV(params: {
     form.append("previous_generation_id", String(params.previousGenerationId));
   }
   if (params.pdfFormat) form.append("pdf_format", params.pdfFormat);
+  if (params.language) form.append("language", params.language);
+  if (params.creativity) form.append("creativity", params.creativity);
 
   const res = await apiFetch("/api/generate", { method: "POST", body: form });
   if (!res.ok) throw new Error(await readError(res, "Error al generar CV"));

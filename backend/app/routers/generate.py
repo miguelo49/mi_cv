@@ -12,7 +12,7 @@ from app.config import GENERATED_DIR
 from app.db import get_db
 from app.models import Generation
 from app.routers.profile import get_active_profile
-from app.schemas import PDF_FORMATS, GenerateResponse
+from app.schemas import PDF_FORMATS, CV_LANGUAGES, CREATIVITY_LEVELS, GenerateResponse
 from app.services.crypto import decrypt_value
 from app.services.gemini import adapt_cv_with_gemini
 from app.services.github import fetch_github_context
@@ -40,6 +40,8 @@ async def generate_cv(
     feedback: str | None = Form(None),
     previous_generation_id: int | None = Form(None),
     pdf_format: str | None = Form("navy"),
+    language: str | None = Form("auto"),
+    creativity: str | None = Form("medium"),
     db: Session = Depends(get_db),
 ):
     profile = get_active_profile(db)
@@ -54,6 +56,20 @@ async def generate_cv(
         raise HTTPException(
             status_code=400,
             detail=f"Formato PDF inválido. Usa uno de: {', '.join(PDF_FORMATS)}",
+        )
+
+    lang = (language or "auto").strip().lower()
+    if lang not in CV_LANGUAGES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Idioma inválido. Usa uno de: {', '.join(CV_LANGUAGES)}",
+        )
+
+    creat = (creativity or "medium").strip().lower()
+    if creat not in CREATIVITY_LEVELS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Creatividad inválida. Usa uno de: {', '.join(CREATIVITY_LEVELS)}",
         )
 
     previous_content: dict | None = None
@@ -92,6 +108,8 @@ async def generate_cv(
             personal_info=_profile_personal_info(profile),
             previous_content=previous_content,
             feedback=(feedback or "").strip() or None,
+            language=lang,
+            creativity=creat,
         )
         pdf_path, pdf_filename = generate_cv_pdf(
             content=adapted,
@@ -103,6 +121,7 @@ async def generate_cv(
             phone=profile.phone,
             location=profile.location,
             pdf_format=fmt,
+            language=lang,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -5,15 +5,12 @@ from __future__ import annotations
 import json
 import re
 import time
-from typing import Any, Literal
+from typing import Any
 
 import google.generativeai as genai
 
 from app.config import GEMINI_MAX_RETRIES, GEMINI_MODELS
 from app.schemas import AdaptedCVContent
-
-CvLanguage = Literal["auto", "es", "en"]
-CreativityLevel = Literal["low", "medium", "high"]
 
 CREATIVITY_TEMPERATURE: dict[str, float] = {
     "low": 0.3,
